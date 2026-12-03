@@ -79,6 +79,7 @@ set(LIB
   PRIVATE bf::intern::guardedalloc
   bf_intern_memutil
   PRIVATE bf::imbuf::opencolorio
+  PRIVATE bf::extern::libdeflate
   PRIVATE bf::extern::nanosvg
 
   PRIVATE bf::sequencer
