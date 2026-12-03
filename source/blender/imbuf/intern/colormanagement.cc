@@ -1507,7 +1507,9 @@ static void display_buffer_apply_get_linear_buffer(DisplayBufferThread *handle,
     const char *from_colorspace = handle->float_colorspace;
     const char *to_colorspace = global_role_scene_linear;
 
-    memcpy(linear_buffer, handle->buffer, buffer_size * sizeof(float));
+    if (linear_buffer != handle->buffer) {
+      memcpy(linear_buffer, handle->buffer, buffer_size * sizeof(float));
+    }
 
     if (!is_data && !is_data_display) {
       IMB_colormanagement_transform_float(
@@ -1523,7 +1525,9 @@ static void display_buffer_apply_get_linear_buffer(DisplayBufferThread *handle,
      * using duplicated buffer here
      */
 
-    memcpy(linear_buffer, handle->buffer, buffer_size * sizeof(float));
+    if (linear_buffer != handle->buffer) {
+      memcpy(linear_buffer, handle->buffer, buffer_size * sizeof(float));
+    }
 
     *is_straight_alpha = false;
   }
@@ -1556,8 +1560,10 @@ static void do_display_buffer_apply_no_processor(DisplayBufferThread *handle)
           handle->display_buffer, handle->byte_buffer, width, height, width, width);
     }
     else if (handle->buffer && handle->display_buffer != handle->buffer) {
-      IMB_buffer_float_rgba_from_float(
-          handle->display_buffer, handle->buffer, handle->channels, width, height);
+      /* The float display buffer has the layout of the float buffer. */
+      memcpy(handle->display_buffer,
+             handle->buffer,
+             size_t(width) * height * handle->channels * sizeof(float));
     }
   }
 }
@@ -1575,8 +1581,15 @@ static void do_display_buffer_apply_thread(DisplayBufferThread *handle)
   int channels = handle->channels;
   int width = handle->width;
   int height = handle->tot_line;
-  float *linear_buffer = MEM_new_array_uninitialized<float>(
-      size_t(channels) * size_t(width) * size_t(height), "color conversion linear buffer");
+
+  /* A float source is processed directly in the float display buffer when there is one, which
+   * avoids a temporary buffer and copying the result back. */
+  const bool process_in_display_buffer = handle->buffer && display_buffer;
+  float *linear_buffer = process_in_display_buffer ?
+                             display_buffer :
+                             MEM_new_array_uninitialized<float>(
+                                 size_t(channels) * size_t(width) * size_t(height),
+                                 "color conversion linear buffer");
 
   bool is_straight_alpha;
   display_buffer_apply_get_linear_buffer(handle, height, linear_buffer, &is_straight_alpha);
@@ -1600,6 +1613,12 @@ static void do_display_buffer_apply_thread(DisplayBufferThread *handle)
                                height,
                                width,
                                handle->start_line);
+  }
+
+  if (process_in_display_buffer) {
+    /* The result is already in place, and a float source never gives straight alpha. */
+    BLI_assert(!is_straight_alpha);
+    return;
   }
 
   if (display_buffer) {
@@ -1725,6 +1744,7 @@ static bool imb_colormanagement_display_processor_needed(
 }
 
 static void colormanage_display_buffer_process(ImBuf *ibuf,
+                                               const float *float_buffer,
                                                float *display_buffer,
                                                uchar *display_buffer_byte,
                                                const ColorManagedViewSettings *view_settings,
@@ -1742,7 +1762,7 @@ static void colormanage_display_buffer_process(ImBuf *ibuf,
   ColormanageProcessor *processor = cm_processor ? &*cm_processor : nullptr;
 
   display_buffer_apply_threaded(ibuf,
-                                ibuf->float_data(),
+                                float_buffer,
                                 ibuf->byte_data_for_write(),
                                 display_buffer,
                                 display_buffer_byte,
@@ -2321,6 +2341,31 @@ static ImBuf *imbuf_ensure_editable(ImBuf *ibuf, ImBuf *colormanaged_ibuf, bool 
   return ibuf;
 }
 
+/**
+ * Like #ImBuf::float_data_for_write, for callers that overwrite every pixel based on the current
+ * ones. Float pixels that are shared are not copied: the image buffer gets new uninitialized
+ * pixels, and the current ones stay readable through r_source while r_source_sharing_info is kept.
+ */
+static float *imbuf_float_data_for_overwrite(ImBuf *ibuf,
+                                             const float *&r_source,
+                                             ImplicitSharingPtr<> &r_source_sharing_info)
+{
+  if (ibuf->float_buffer.data == nullptr || ibuf->float_buffer.sharing_info->is_mutable()) {
+    float *data = ibuf->float_data_for_write();
+    r_source = data;
+    return data;
+  }
+  r_source = ibuf->float_buffer.data;
+  r_source_sharing_info = ibuf->float_buffer.sharing_info;
+
+  const size_t size = size_t(ibuf->x) * size_t(ibuf->y) * ibuf->channels;
+  float *new_data = MEM_new_array_uninitialized<float>(size, __func__);
+  ibuf->float_buffer.data = new_data;
+  ibuf->float_buffer.sharing_info = ImplicitSharingPtr<>(
+      implicit_sharing::info_for_mem_free(new_data));
+  return new_data;
+}
+
 static const char *imbuf_colorspace_name(const ImBuf *ibuf, const bool prefer_byte_buffer)
 {
   return (ibuf->float_data() && !(prefer_byte_buffer && ibuf->byte_data())) ?
@@ -2394,8 +2439,16 @@ ImBuf *IMB_colormanagement_imbuf_for_write(ImBuf *ibuf,
       IMB_alloc_byte_pixels(colormanaged_ibuf);
     }
 
+    /* The display transform reads the current float pixels and writes its result to float pixels
+     * owned by this image buffer, which avoids copying shared pixels before overwriting them. */
+    const float *float_source = nullptr;
+    ImplicitSharingPtr<> float_source_sharing_info;
+    float *float_display = imbuf_float_data_for_overwrite(
+        colormanaged_ibuf, float_source, float_source_sharing_info);
+
     colormanage_display_buffer_process(colormanaged_ibuf,
-                                       colormanaged_ibuf->float_data_for_write(),
+                                       float_source,
+                                       float_display,
                                        colormanaged_ibuf->byte_data_for_write(),
                                        &image_format->view_settings,
                                        &image_format->display_settings,
