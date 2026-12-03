@@ -8,6 +8,7 @@
 #include "session/buffers.h"
 
 #include "util/log.h"
+#include "util/tbb.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -221,6 +222,69 @@ bool PassAccessor::get_render_tile_pixels(const RenderBuffers *render_buffers,
   }
 
   pad_pixels(buffer_params, destination, num_written_components);
+
+  return true;
+}
+
+bool PassAccessor::get_render_tile_pixels(const RenderBuffers *render_buffers,
+                                          const vector<const PassAccessor *> &pass_accessors,
+                                          const vector<Destination> &destinations)
+{
+  DCHECK_EQ(pass_accessors.size(), destinations.size());
+
+  if (render_buffers == nullptr || render_buffers->buffer.data() == nullptr) {
+    return false;
+  }
+
+  const BufferParams &buffer_params = render_buffers->params;
+
+  /* Blocks of rows are only supported for a window covering the entire buffer and destinations
+   * without custom row stride, where offsetting the destination by whole rows is equivalent to
+   * processing the corresponding rows of the window. */
+  bool use_row_blocks = buffer_params.window_x == 0 && buffer_params.window_y == 0 &&
+                        buffer_params.window_width == buffer_params.width &&
+                        buffer_params.window_height == buffer_params.height &&
+                        buffer_params.width == buffer_params.stride;
+  for (const Destination &destination : destinations) {
+    if (destination.pixels_half_rgba != nullptr || destination.stride != 0) {
+      use_row_blocks = false;
+    }
+  }
+
+  if (!use_row_blocks || pass_accessors.size() < 2) {
+    bool success = true;
+    for (size_t i = 0; i < pass_accessors.size(); i++) {
+      if (!pass_accessors[i]->get_render_tile_pixels(render_buffers, destinations[i])) {
+        success = false;
+      }
+    }
+    return success;
+  }
+
+  /* Number of rows per block, aiming for a block of the render buffers to fit in cache. */
+  const size_t block_size_target = 2 * 1024 * 1024;
+  const size_t row_size = size_t(buffer_params.stride) * buffer_params.pass_stride *
+                          sizeof(float);
+  const int block_height = clamp(
+      int(min(block_size_target / max(row_size, size_t(1)), size_t(buffer_params.height))),
+      1,
+      buffer_params.height);
+  const int num_blocks = divide_up(buffer_params.height, block_height);
+
+  parallel_for(0, num_blocks, [&](const int64_t block) {
+    const int y = int(block) * block_height;
+
+    BufferParams block_params = buffer_params;
+    block_params.window_y = y;
+    block_params.window_height = min(block_height, buffer_params.height - y);
+    block_params.height = block_params.window_height;
+
+    for (size_t i = 0; i < pass_accessors.size(); i++) {
+      Destination block_destination = destinations[i];
+      block_destination.offset += y * buffer_params.width;
+      pass_accessors[i]->get_render_tile_pixels(render_buffers, block_params, block_destination);
+    }
+  });
 
   return true;
 }

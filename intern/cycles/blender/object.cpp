@@ -175,6 +175,11 @@ Object *BlenderSync::sync_object(blender::ViewLayer &b_view_layer,
   const bool use_adaptive_subdiv = object_subdivision_type(
                                        *b_real_object, preview, use_adaptive_subdivision) !=
                                    Mesh::SUBDIVISION_NONE;
+  if (!use_adaptive_subdiv && b_ob.type == blender::OB_MESH && mesh_subdivision_cache) {
+    /* Evaluate delayed subdivision before #object_get_data does, computing it only once for
+     * objects with identical meshes and subdivision settings. */
+    mesh_subdivision_cache->ensure_subdivision(blender::id_cast<blender::Mesh *>(b_ob.data));
+  }
   BObjectInfo b_ob_info{
       &b_ob, b_real_object, object_get_data(b_ob, use_adaptive_subdiv), use_adaptive_subdiv};
   const bool motion = motion_time != 0.0f;
@@ -468,6 +473,10 @@ void BlenderSync::sync_objects(blender::Depsgraph &b_depsgraph,
   /* Task pool for multithreaded geometry sync. */
   TaskPool geom_task_pool;
 
+  /* Evaluated meshes are only valid for this object loop. */
+  blender::MeshSubdivisionCache subdivision_cache;
+  mesh_subdivision_cache = &subdivision_cache;
+
   /* layer data */
   const bool motion = motion_time != 0.0f;
 
@@ -563,6 +572,12 @@ void BlenderSync::sync_objects(blender::Depsgraph &b_depsgraph,
     }
   }
   ITER_END;
+
+  if (subdivision_cache.shared_num()) {
+    LOG_DEBUG << "Shared subdivision result of " << subdivision_cache.shared_num()
+              << " meshes with identical input.";
+  }
+  mesh_subdivision_cache = nullptr;
 
   geom_task_pool.wait_work();
 

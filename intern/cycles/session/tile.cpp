@@ -287,6 +287,11 @@ static bool configure_image_spec_from_buffer(ImageSpec *image_spec,
 
   image_spec->channelnames = std::move(channel_names);
 
+  /* The file only holds intermediate render buffers which are read back once when the frame is
+   * finished. Compressing noisy floating point data costs much more time than it saves in disk
+   * space, so store the data uncompressed. */
+  image_spec->attribute("compression", "none");
+
   if (!buffer_params_to_image_spec_atttributes(image_spec, buffer_params)) {
     return false;
   }

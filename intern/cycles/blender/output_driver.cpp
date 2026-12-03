@@ -99,17 +99,34 @@ void BlenderOutputDriver::write_render_tile(const Tile &tile)
 
   blender::RenderLayer *b_rlay = static_cast<blender::RenderLayer *>(b_rr->layers.first);
 
-  vector<float> pixels(static_cast<size_t>(tile.size.x) * tile.size.y * 4);
+  /* Passes matching the tile size are written directly, all at once. */
+  vector<OutputDriver::Tile::PassPixels> direct_passes;
+  vector<size_t> direct_pass_sizes;
+  vector<float> pixels;
 
   /* Copy each pass. */
   for (blender::RenderPass &b_pass : b_rlay->passes) {
+    if (!(b_pass.ibuf && b_pass.ibuf->float_data())) {
+      continue;
+    }
+    float *rect = b_pass.ibuf->float_data_for_write();
+    const size_t size_in_bytes = sizeof(float) * b_pass.rectx * b_pass.recty * b_pass.channels;
+    if (b_pass.rectx == tile.size.x && b_pass.recty == tile.size.y) {
+      direct_passes.push_back({b_pass.name, b_pass.channels, rect});
+      direct_pass_sizes.push_back(size_in_bytes);
+      continue;
+    }
+    pixels.resize(static_cast<size_t>(tile.size.x) * tile.size.y * 4);
     if (!tile.get_pass_pixels(b_pass.name, b_pass.channels, pixels.data())) {
       memset(pixels.data(), 0, pixels.size() * sizeof(float));
     }
-    if (b_pass.ibuf && b_pass.ibuf->float_data()) {
-      float *rect = b_pass.ibuf->float_data_for_write();
-      const size_t size_in_bytes = sizeof(float) * b_pass.rectx * b_pass.recty * b_pass.channels;
-      memcpy(rect, pixels.data(), size_in_bytes);
+    memcpy(rect, pixels.data(), size_in_bytes);
+  }
+
+  const vector<bool> found = tile.get_passes_pixels(direct_passes);
+  for (size_t i = 0; i < direct_passes.size(); i++) {
+    if (!found[i]) {
+      memset(direct_passes[i].pixels, 0, direct_pass_sizes[i]);
     }
   }
 

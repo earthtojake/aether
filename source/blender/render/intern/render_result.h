@@ -61,6 +61,17 @@ void render_result_views_new(struct RenderResult *rr, const struct RenderData *r
  * \note Is used within threads.
  */
 void render_result_merge(struct RenderResult *rr, struct RenderResult *rrpart);
+/**
+ * Whether the part covers the full render result, so that merging it overwrites every pixel.
+ */
+bool render_result_part_is_full(const struct RenderResult *rr, const struct RenderResult *rrpart);
+/**
+ * Same result as #render_result_merge for a part covering the full render result (see
+ * #render_result_part_is_full), but the passes of the render result share the pixel buffers of the
+ * part instead of copying them. Passes written to afterwards get their own copy, so the part can
+ * still be read and freed as usual. Readers of the render result must be locked out by the caller.
+ */
+void render_result_merge_full_part(struct RenderResult *rr, struct RenderResult *rrpart);
 
 /* Add Passes */
 

@@ -9,8 +9,10 @@
 
 #include <memory>
 
+#include "BLI_map.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
+#include "BLI_vector.hh"
 
 namespace blender {
 
@@ -50,5 +52,30 @@ void BKE_mesh_wrapper_vert_coords_copy_with_mat4(const Mesh *mesh,
 
 Mesh *BKE_mesh_wrapper_ensure_subdivision(Mesh *mesh);
 const Mesh *BKE_mesh_wrapper_ensure_subdivision(const Mesh *mesh);
+
+/**
+ * Evaluates the delayed subdivision of many meshes (see #BKE_mesh_wrapper_ensure_subdivision),
+ * computing it only once for meshes whose input data and subdivision settings are identical.
+ * Such meshes get a copy of the first result which shares its data. This is common for many
+ * objects created from the same primitive or using the same mesh, each with the same Subdivision
+ * Surface modifier.
+ *
+ * The result for every mesh is the same as with #BKE_mesh_wrapper_ensure_subdivision. Meshes
+ * passed in must not be changed or freed while the cache is in use.
+ */
+class MeshSubdivisionCache {
+  /** Meshes with evaluated subdivision, by a hash of their input data. */
+  Map<uint64_t, Vector<Mesh *>> meshes_by_hash_;
+  int shared_num_ = 0;
+
+ public:
+  Mesh *ensure_subdivision(Mesh *mesh);
+
+  /** Number of meshes that got a shared result instead of evaluating their own. */
+  int shared_num() const
+  {
+    return shared_num_;
+  }
+};
 
 }  // namespace blender

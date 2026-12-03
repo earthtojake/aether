@@ -6,6 +6,7 @@
 
 #include "scene/pass.h"
 #include "util/half.h"
+#include "util/vector.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -112,6 +113,13 @@ class PassAccessor {
   bool get_render_tile_pixels(const RenderBuffers *render_buffers,
                               const BufferParams &buffer_params,
                               const Destination &destination) const;
+  /* Get pass data of multiple passes, with the same result as getting each pass with the
+   * accessor at the same index. The render buffers are converted in blocks of rows, so that all
+   * passes of a block are converted while it is in cache, instead of reading the entire render
+   * buffers once per pass. */
+  static bool get_render_tile_pixels(const RenderBuffers *render_buffers,
+                                     const vector<const PassAccessor *> &pass_accessors,
+                                     const vector<Destination> &destinations);
   /* Set pass data for the given render buffers. Used for baking to read from passes. */
   bool set_render_tile_pixels(RenderBuffers *render_buffers, const Source &source);
 
