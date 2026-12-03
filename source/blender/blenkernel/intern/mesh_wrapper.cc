@@ -20,12 +20,21 @@
  * as well as supporting converting the mesh into regular mesh.
  */
 
+#include <xxhash.h>
+
+#include "BLI_hash.hh"
 #include "BLI_math_matrix.h"
 #include "BLI_math_vector.h"
 #include "BLI_string.h"
 #include "BLI_task.hh"
 #include "BLI_utildefines.h"
 
+#include "DNA_meshdata_types.h"
+#include "DNA_object_types.h"
+
+#include "BKE_attribute.hh"
+#include "BKE_attribute_storage.hh"
+#include "BKE_customdata.hh"
 #include "BKE_editmesh.hh"
 #include "BKE_editmesh_cache.hh"
 #include "BKE_lib_id.hh"
@@ -406,6 +415,248 @@ const Mesh *BKE_mesh_wrapper_ensure_subdivision(const Mesh *mesh)
    * so still read-only access in a sense. */
   return BKE_mesh_wrapper_ensure_subdivision(const_cast<Mesh *>(mesh));
 }
+
+/* -------------------------------------------------------------------- */
+/** \name Subdivision Cache
+ * \{ */
+
+static bool subdivision_runtime_data_equal(const SubsurfRuntimeData &a,
+                                           const SubsurfRuntimeData &b)
+{
+  return bke::subdiv::settings_equal(&a.settings, &b.settings) &&
+         a.settings.use_creases == b.settings.use_creases && a.resolution == b.resolution &&
+         a.use_optimal_display == b.use_optimal_display &&
+         a.use_loop_normals == b.use_loop_normals;
+}
+
+static bool deform_verts_equal(const MDeformVert *a, const MDeformVert *b, const int64_t size)
+{
+  for (const int64_t i : IndexRange(size)) {
+    if (a[i].totweight != b[i].totweight || a[i].flag != b[i].flag) {
+      return false;
+    }
+    if (a[i].totweight != 0 &&
+        memcmp(a[i].dw, b[i].dw, sizeof(MDeformWeight) * size_t(a[i].totweight)) != 0)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool custom_data_equal(const CustomData &a, const CustomData &b, const int64_t size)
+{
+  if (a.totlayer != b.totlayer) {
+    return false;
+  }
+  for (const int i : IndexRange(a.totlayer)) {
+    const CustomDataLayer &layer_a = a.layers[i];
+    const CustomDataLayer &layer_b = b.layers[i];
+    if (layer_a.type != layer_b.type || layer_a.flag != layer_b.flag ||
+        layer_a.active != layer_b.active || layer_a.active_rnd != layer_b.active_rnd ||
+        !STREQ(layer_a.name, layer_b.name))
+    {
+      return false;
+    }
+    if (layer_a.data == layer_b.data || size == 0) {
+      continue;
+    }
+    if (layer_a.data == nullptr || layer_b.data == nullptr) {
+      return false;
+    }
+    switch (layer_a.type) {
+      case CD_MDEFORMVERT:
+        if (!deform_verts_equal(static_cast<const MDeformVert *>(layer_a.data),
+                                static_cast<const MDeformVert *>(layer_b.data),
+                                size))
+        {
+          return false;
+        }
+        break;
+      case CD_MDISPS:
+      case CD_GRID_PAINT_MASK:
+      case CD_BM_ELEM_PYPTR:
+        /* Layers holding pointers to more data are only considered equal when shared. */
+        return false;
+      default:
+        if (memcmp(layer_a.data,
+                   layer_b.data,
+                   size_t(CustomData_sizeof(layer_a.type)) * size_t(size)) != 0)
+        {
+          return false;
+        }
+        break;
+    }
+  }
+  return true;
+}
+
+static bool attribute_storage_equal(const bke::AttributeStorage &a,
+                                    const bke::AttributeStorage &b)
+{
+  if (a.count() != b.count()) {
+    return false;
+  }
+  for (const int i : IndexRange(a.count())) {
+    const bke::Attribute &attr_a = a.at_index(i);
+    const bke::Attribute &attr_b = b.at_index(i);
+    if (attr_a.name() != attr_b.name() || attr_a.domain() != attr_b.domain() ||
+        attr_a.data_type() != attr_b.data_type() ||
+        attr_a.storage_type() != attr_b.storage_type())
+    {
+      return false;
+    }
+    const CPPType &type = bke::attribute_type_to_cpp_type(attr_a.data_type());
+    if (const auto *array_a = std::get_if<bke::Attribute::ArrayData>(&attr_a.data())) {
+      const auto &array_b = std::get<bke::Attribute::ArrayData>(attr_b.data());
+      if (array_a->size != array_b.size) {
+        return false;
+      }
+      if (array_a->data != array_b.data &&
+          memcmp(array_a->data, array_b.data, type.size * size_t(array_a->size)) != 0)
+      {
+        return false;
+      }
+    }
+    else {
+      const auto &single_a = std::get<bke::Attribute::SingleData>(attr_a.data());
+      const auto &single_b = std::get<bke::Attribute::SingleData>(attr_b.data());
+      if (single_a.value != single_b.value && memcmp(single_a.value, single_b.value, type.size))
+      {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static bool optional_strings_equal(const char *a, const char *b)
+{
+  return (a == nullptr || b == nullptr) ? a == b : STREQ(a, b);
+}
+
+/**
+ * Whether #mesh_wrapper_ensure_subdivision gives the same result for both meshes, apart from the
+ * mesh parameters that are copied from the input mesh in #share_subdivision_result.
+ */
+static bool subdivision_inputs_equal(const Mesh &a, const Mesh &b)
+{
+  if (!subdivision_runtime_data_equal(*a.runtime->subsurf_runtime_data,
+                                      *b.runtime->subsurf_runtime_data))
+  {
+    return false;
+  }
+  if (a.verts_num != b.verts_num || a.edges_num != b.edges_num || a.faces_num != b.faces_num ||
+      a.corners_num != b.corners_num || a.totface_legacy != 0 || b.totface_legacy != 0 ||
+      a.fdata_legacy.totlayer != 0 || b.fdata_legacy.totlayer != 0)
+  {
+    return false;
+  }
+  if (a.face_offset_indices != b.face_offset_indices && a.face_offsets() != b.face_offsets()) {
+    return false;
+  }
+  if (!custom_data_equal(a.vert_data, b.vert_data, a.verts_num) ||
+      !custom_data_equal(a.edge_data, b.edge_data, a.edges_num) ||
+      !custom_data_equal(a.face_data, b.face_data, a.faces_num) ||
+      !custom_data_equal(a.corner_data, b.corner_data, a.corners_num))
+  {
+    return false;
+  }
+  if (!attribute_storage_equal(a.attribute_storage.wrap(), b.attribute_storage.wrap())) {
+    return false;
+  }
+  if (!optional_strings_equal(a.active_color_attribute, b.active_color_attribute) ||
+      !optional_strings_equal(a.default_color_attribute, b.default_color_attribute) ||
+      !optional_strings_equal(a.active_uv_map_attribute, b.active_uv_map_attribute) ||
+      !optional_strings_equal(a.default_uv_map_attribute, b.default_uv_map_attribute) ||
+      !optional_strings_equal(a.stencil_uv_map_attribute, b.stencil_uv_map_attribute) ||
+      !optional_strings_equal(a.clone_uv_map_attribute, b.clone_uv_map_attribute))
+  {
+    return false;
+  }
+  const bDeformGroup *group_a = static_cast<const bDeformGroup *>(a.vertex_group_names.first);
+  const bDeformGroup *group_b = static_cast<const bDeformGroup *>(b.vertex_group_names.first);
+  for (; group_a && group_b; group_a = group_a->next, group_b = group_b->next) {
+    if (!STREQ(group_a->name, group_b->name) || group_a->flag != group_b->flag) {
+      return false;
+    }
+  }
+  return group_a == nullptr && group_b == nullptr;
+}
+
+static uint64_t subdivision_input_hash(const Mesh &mesh)
+{
+  const Span<float3> positions = mesh.vert_positions();
+  const uint64_t positions_hash = XXH3_64bits(positions.data(), positions.size_in_bytes());
+  return get_default_hash(positions_hash, mesh.edges_num, mesh.faces_num, mesh.corners_num);
+}
+
+/**
+ * Give the mesh a copy of the subdivision result of the source mesh, which has the same input.
+ * This mirrors #mesh_wrapper_ensure_subdivision: the parameters that #subdiv_to_mesh takes from
+ * the input mesh and that are not compared by #subdivision_inputs_equal are taken from the mesh.
+ */
+static void share_subdivision_result(Mesh &mesh, const Mesh &source)
+{
+  Mesh *result = BKE_mesh_copy_for_eval(*source.runtime->mesh_eval);
+
+  STRNCPY(result->id.name, mesh.id.name);
+  BKE_mesh_copy_parameters(result, &mesh);
+  MEM_SAFE_DELETE(result->mat);
+  result->mat = MEM_dupalloc(mesh.mat);
+  result->totcol = mesh.totcol;
+  MEM_SAFE_DELETE(result->mselect);
+  result->mselect = MEM_dupalloc(mesh.mselect);
+  result->runtime->edit_mesh = mesh.runtime->edit_mesh;
+  result->key = mesh.key;
+
+  if (mesh.runtime->mesh_eval != nullptr) {
+    BKE_id_free(nullptr, mesh.runtime->mesh_eval);
+  }
+  mesh.runtime->mesh_eval = result;
+  mesh.runtime->wrapper_type = ME_WRAPPER_TYPE_SUBD;
+}
+
+Mesh *MeshSubdivisionCache::ensure_subdivision(Mesh *mesh)
+{
+  const SubsurfRuntimeData *runtime_data = mesh->runtime->subsurf_runtime_data;
+  if (runtime_data == nullptr || runtime_data->use_loop_normals ||
+      !ELEM(mesh->runtime->wrapper_type, ME_WRAPPER_TYPE_MDATA, ME_WRAPPER_TYPE_SUBD))
+  {
+    /* Custom normals add a layer to the input mesh during evaluation, don't share those. */
+    return BKE_mesh_wrapper_ensure_subdivision(mesh);
+  }
+
+  Vector<Mesh *> &candidates = meshes_by_hash_.lookup_or_add_default(
+      subdivision_input_hash(*mesh));
+
+  bool shared = false;
+  {
+    std::lock_guard lock{mesh->runtime->eval_mutex};
+    if (mesh->runtime->wrapper_type != ME_WRAPPER_TYPE_SUBD) {
+      for (const Mesh *other : candidates) {
+        if (other != mesh && subdivision_inputs_equal(*mesh, *other)) {
+          share_subdivision_result(*mesh, *other);
+          shared = true;
+          shared_num_++;
+          break;
+        }
+      }
+    }
+  }
+
+  Mesh *result = BKE_mesh_wrapper_ensure_subdivision(mesh);
+
+  /* Only actual subdivision results are shared, not meshes for which it was skipped. */
+  if (!shared && result != mesh && result == mesh->runtime->mesh_eval &&
+      !candidates.contains(mesh))
+  {
+    candidates.append(mesh);
+  }
+  return result;
+}
+
+/** \} */
 
 /** \} */
 
