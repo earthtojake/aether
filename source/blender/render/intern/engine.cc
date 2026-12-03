@@ -452,7 +452,16 @@ void RE_engine_end_result(
   if (!cancel || merge_results) {
     if (!(re->display->test_break() && (re->r.scemode & R_BUTS_PREVIEW))) {
       re_ensure_passes_allocated_thread_safe(re);
-      render_result_merge(re->result, result);
+      if (render_result_part_is_full(re->result, result)) {
+        /* The result is freed below, so let the render result take over its buffers instead of
+         * copying them. This replaces buffers, so readers must be locked out. */
+        BLI_rw_mutex_lock(&re->resultmutex, THREAD_LOCK_WRITE);
+        render_result_merge_full_part(re->result, result);
+        BLI_rw_mutex_unlock(&re->resultmutex);
+      }
+      else {
+        render_result_merge(re->result, result);
+      }
     }
 
     /* draw */

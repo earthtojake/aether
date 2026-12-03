@@ -805,7 +805,29 @@ static void do_merge_tile(
   }
 }
 
-void render_result_merge(RenderResult *rr, RenderResult *rrpart)
+static void merge_tile_pass(RenderResult *rr,
+                            RenderResult *rrpart,
+                            RenderPass *rpass,
+                            RenderPass *rpassp,
+                            const bool share)
+{
+  if (share && rpass->rectx == rpassp->rectx && rpass->recty == rpassp->recty &&
+      rpass->channels == rpassp->channels && rpass->ibuf->x == rpassp->ibuf->x &&
+      rpass->ibuf->y == rpassp->ibuf->y && rpassp->ibuf->float_buffer.sharing_info)
+  {
+    /* Every pixel is overwritten, so share the buffer instead of copying it. */
+    rpass->ibuf->assign_float_data(rpassp->ibuf->float_buffer.data,
+                                   rpassp->ibuf->float_buffer.sharing_info);
+    return;
+  }
+  do_merge_tile(rr,
+                rrpart,
+                rpass->ibuf->float_data_for_write(),
+                rpassp->ibuf->float_data_for_write(),
+                rpass->channels);
+}
+
+static void render_result_merge_ex(RenderResult *rr, RenderResult *rrpart, const bool share)
 {
   for (RenderLayer &rl : rr->layers) {
     RenderLayer *rlp = RE_GetRenderLayer(rrpart, rl.name);
@@ -829,17 +851,30 @@ void render_result_merge(RenderResult *rr, RenderResult *rrpart)
           continue;
         }
 
-        do_merge_tile(rr,
-                      rrpart,
-                      rpass->ibuf->float_data_for_write(),
-                      rpassp->ibuf->float_data_for_write(),
-                      rpass->channels);
+        merge_tile_pass(rr, rrpart, rpass, rpassp, share);
 
         /* manually get next render pass */
         rpassp = rpassp->next;
       }
     }
   }
+}
+
+void render_result_merge(RenderResult *rr, RenderResult *rrpart)
+{
+  render_result_merge_ex(rr, rrpart, false);
+}
+
+bool render_result_part_is_full(const RenderResult *rr, const RenderResult *rrpart)
+{
+  return rrpart->rectx == rr->rectx && rrpart->recty == rr->recty &&
+         rrpart->tilerect.xmin == 0 && rrpart->tilerect.ymin == 0;
+}
+
+void render_result_merge_full_part(RenderResult *rr, RenderResult *rrpart)
+{
+  BLI_assert(render_result_part_is_full(rr, rrpart));
+  render_result_merge_ex(rr, rrpart, true);
 }
 
 /** \} */
