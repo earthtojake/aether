@@ -23,6 +23,8 @@
 
 #include "DNA_ID.h" /* ID property definitions. */
 
+#include "DEG_depsgraph_build.hh"
+
 #define USE_STRING_COERCE
 
 #ifdef USE_STRING_COERCE
@@ -1147,6 +1149,8 @@ bool BPy_IDProperty_Map_ValidateAndCreate(PyObject *key, IDProperty *group, PyOb
 
 int BPy_Wrap_SetMapItem(IDProperty *prop, PyObject *key, PyObject *val)
 {
+  /* The change might not tag the relations for update (drivers can use ID properties). */
+  DEG_object_add_scope_data_changed();
   if (prop->type != IDP_GROUP) {
     PyErr_SetString(PyExc_TypeError, "unsubscriptable object");
     return -1;
@@ -1747,6 +1751,8 @@ PyDoc_STRVAR(
     "   :rtype: Any\n");
 static PyObject *BPy_IDGroup_pop(BPy_IDProperty *self, PyObject *args)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   IDProperty *idprop;
   PyObject *pyform;
 
@@ -1961,6 +1967,8 @@ PyDoc_STRVAR(
     "   :type other: :class:`IDPropertyGroup` | dict[str, Any]\n");
 static PyObject *BPy_IDGroup_update(BPy_IDProperty *self, PyObject *value)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   PyObject *pkey, *pval;
   Py_ssize_t i = 0;
 
@@ -2013,6 +2021,8 @@ PyDoc_STRVAR(
     "   Clear all members from this group.\n");
 static PyObject *BPy_IDGroup_clear(BPy_IDProperty *self)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   IDP_ClearProperty(self->prop);
   Py_RETURN_NONE;
 }

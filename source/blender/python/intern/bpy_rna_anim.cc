@@ -354,6 +354,8 @@ char pyrna_struct_keyframe_insert_doc[] =
     "   :rtype: bool\n";
 PyObject *pyrna_struct_keyframe_insert(BPy_StructRNA *self, PyObject *args, PyObject *kw)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   using namespace blender::animrig;
   /* args, pyrna_struct_keyframe_parse handles these */
   const char *path_full = nullptr;
@@ -499,6 +501,8 @@ char pyrna_struct_keyframe_delete_doc[] =
     "   :rtype: bool\n";
 PyObject *pyrna_struct_keyframe_delete(BPy_StructRNA *self, PyObject *args, PyObject *kw)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   /* args, pyrna_struct_keyframe_parse handles these */
   const char *path_full = nullptr;
   int index = -1;
@@ -614,6 +618,8 @@ char pyrna_struct_driver_add_doc[] =
     "   :rtype: :class:`bpy.types.FCurve` | list[:class:`bpy.types.FCurve`]\n";
 PyObject *pyrna_struct_driver_add(BPy_StructRNA *self, PyObject *args)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   const char *path, *path_full;
   int index = -1;
 
@@ -691,6 +697,8 @@ char pyrna_struct_driver_remove_doc[] =
     "   :rtype: bool\n";
 PyObject *pyrna_struct_driver_remove(BPy_StructRNA *self, PyObject *args)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   const char *path, *path_full;
   int index = -1;
 

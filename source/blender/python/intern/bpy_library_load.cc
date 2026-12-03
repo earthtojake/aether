@@ -33,6 +33,8 @@
 
 #include "DNA_space_types.h" /* FILE_LINK, FILE_RELPATH */
 
+#include "DEG_depsgraph_build.hh"
+
 #include "BLO_readfile.hh"
 
 #include "bpy_capi_utils.hh"
@@ -752,6 +754,8 @@ static bool bpy_lib_exit_lapp_context_items_cb(BlendfileLinkAppendContext *lapp_
 
 static PyObject *bpy_lib_exit(BPy_Library *self, PyObject * /*args*/)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   /* Members used below are only initialized by `__enter__`. */
   if (self->blo_handle == nullptr) [[unlikely]] {
     PyErr_SetString(PyExc_RuntimeError, "Context manager not entered");

@@ -26,6 +26,7 @@
 #include "BKE_object.hh"
 
 #include "DEG_depsgraph.hh"
+#include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_query.hh"
 
 #include "bmesh.hh"
@@ -1360,6 +1361,8 @@ PyDoc_STRVAR(
     "   :type mesh: :class:`bpy.types.Mesh`\n");
 static PyObject *bpy_bmesh_to_mesh(BPy_BMesh *self, PyObject *args)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   PyObject *py_mesh;
   Mesh *mesh;
 

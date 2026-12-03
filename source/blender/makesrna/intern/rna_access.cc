@@ -54,6 +54,7 @@
 #include "RNA_define.hh"
 #include "RNA_enum_types.hh"
 #include "RNA_path.hh"
+#include "RNA_prototypes.hh"
 #include "RNA_types.hh"
 
 #include "UI_resources.hh"
@@ -2471,11 +2472,46 @@ bool RNA_property_path_from_ID_check(PointerRNA *ptr, PropertyRNA *prop)
   return ret;
 }
 
+/**
+ * Properties which never affect the relations of the dependency graph, see
+ * #DEG_object_add_scope_data_changed().
+ */
+static bool rna_property_is_relations_independent(const PointerRNA *ptr, PropertyRNA *prop)
+{
+  if (ptr->owner_id == nullptr || GS(ptr->owner_id->name) == ID_WM) {
+    /* Relations do not depend on data which is not owned by an ID, nor on window manager data
+     * (which includes operator properties). */
+    return true;
+  }
+  if (ptr->type == RNA_Object) {
+    static const char *identifiers[] = {"location",
+                                        "rotation_euler",
+                                        "rotation_quaternion",
+                                        "rotation_axis_angle",
+                                        "scale",
+                                        "delta_location",
+                                        "delta_rotation_euler",
+                                        "delta_rotation_quaternion",
+                                        "delta_scale"};
+    const char *identifier = RNA_property_identifier(prop);
+    for (const char *transform_identifier : identifiers) {
+      if (STREQ(identifier, transform_identifier)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 static void rna_property_update(
     bContext *C, Main *bmain, Scene *scene, PointerRNA *ptr, PropertyRNA *prop)
 {
   const bool is_rna = (prop->magic == RNA_MAGIC);
   prop = rna_ensure_property(prop);
+
+  if (!rna_property_is_relations_independent(ptr, prop)) {
+    DEG_object_add_scope_data_changed();
+  }
 
   if (is_rna) {
     if (prop->update) {
@@ -7897,9 +7933,27 @@ void RNA_parameter_dynamic_length_set_data(ParameterList * /*parms*/,
   }
 }
 
+/**
+ * Functions which never change anything which affects the relations of the dependency graph, see
+ * #DEG_object_add_scope_data_changed().
+ */
+static bool rna_function_is_relations_independent(const PointerRNA *ptr, const FunctionRNA *func)
+{
+  if (ptr->type == RNA_Object) {
+    return STR_ELEM(func->identifier, "select_get", "select_set", "visible_get", "evaluated_get");
+  }
+  if (ptr->type == RNA_Context) {
+    return STREQ(func->identifier, "evaluated_depsgraph_get");
+  }
+  return false;
+}
+
 int RNA_function_call(
     bContext *C, ReportList *reports, PointerRNA *ptr, FunctionRNA *func, ParameterList *parms)
 {
+  if (!rna_function_is_relations_independent(ptr, func)) {
+    DEG_object_add_scope_data_changed();
+  }
   if (func->call) {
     func->call(C, reports, ptr, parms);
 

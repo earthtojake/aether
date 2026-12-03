@@ -67,6 +67,7 @@
 /* Only for types. */
 #include "BKE_node.hh"
 
+#include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_query.hh"
 
 #include "../generic/idprop_py_api.hh" /* For IDprop lookups. */
@@ -530,6 +531,22 @@ void pyrna_context_clear(bContext * /*C*/) {}
 
 static Py_ssize_t pyrna_prop_collection_length(BPy_PropertyRNA *self);
 static Py_ssize_t pyrna_prop_array_length(BPy_PropertyArrayRNA *self);
+
+/**
+ * Run the update of a property which has been set from Python.
+ */
+static void pyrna_property_update(PointerRNA *ptr, PropertyRNA *prop)
+{
+  if (RNA_property_update_check(prop)) {
+    RNA_property_update(BPY_context_get(), ptr, prop);
+  }
+  else if (ptr->owner_id != nullptr && GS(ptr->owner_id->name) != ID_WM) {
+    /* The property has no update, so the change does not tag the relations for update even if
+     * it affects them. */
+    DEG_object_add_scope_data_changed();
+  }
+}
+
 static int pyrna_py_to_prop(PointerRNA *ptr,
                             PropertyRNA *prop,
                             void *data,
@@ -631,9 +648,7 @@ static int mathutils_rna_vector_set(BaseMathObject *bmo, int subtype)
   }
 
   RNA_property_float_set_array(&self->ptr.value(), self->prop, bmo->data);
-  if (RNA_property_update_check(self->prop)) {
-    RNA_property_update(BPY_context_get(), &self->ptr.value(), self->prop);
-  }
+  pyrna_property_update(&self->ptr.value(), self->prop);
 
   /* Euler order exception. */
   if (subtype == MATHUTILS_CB_SUBTYPE_EUL) {
@@ -643,9 +658,7 @@ static int mathutils_rna_vector_set(BaseMathObject *bmo, int subtype)
         &self->ptr.value(), eul->order, &prop_eul_order);
     if (order != eul->order) {
       RNA_property_enum_set(&self->ptr.value(), prop_eul_order, eul->order);
-      if (RNA_property_update_check(prop_eul_order)) {
-        RNA_property_update(BPY_context_get(), &self->ptr.value(), prop_eul_order);
-      }
+      pyrna_property_update(&self->ptr.value(), prop_eul_order);
     }
   }
   return 0;
@@ -692,9 +705,7 @@ static int mathutils_rna_vector_set_index(BaseMathObject *bmo, int /*subtype*/, 
   RNA_property_float_clamp(&self->ptr.value(), self->prop, &bmo->data[index]);
   RNA_property_float_set_index(&self->ptr.value(), self->prop, index, bmo->data[index]);
 
-  if (RNA_property_update_check(self->prop)) {
-    RNA_property_update(BPY_context_get(), &self->ptr.value(), self->prop);
-  }
+  pyrna_property_update(&self->ptr.value(), self->prop);
 
   return 0;
 }
@@ -751,9 +762,7 @@ static int mathutils_rna_matrix_set(BaseMathObject *bmo, int /*subtype*/)
   /* Can ignore clamping here. */
   RNA_property_float_set_array(&self->ptr.value(), self->prop, bmo->data);
 
-  if (RNA_property_update_check(self->prop)) {
-    RNA_property_update(BPY_context_get(), &self->ptr.value(), self->prop);
-  }
+  pyrna_property_update(&self->ptr.value(), self->prop);
   return 0;
 }
 
@@ -2260,7 +2269,11 @@ static int pyrna_py_to_prop(PointerRNA *ptr,
   }
 
   /* Run RNA property functions. */
-  if (RNA_property_update_check(prop)) {
+  if (data == nullptr) {
+    pyrna_property_update(ptr, prop);
+  }
+  else if (RNA_property_update_check(prop)) {
+    /* Function parameter. */
     RNA_property_update(BPY_context_get(), ptr, prop);
   }
 
@@ -2338,9 +2351,7 @@ static int pyrna_py_to_prop_array_index(BPy_PropertyArrayRNA *self, int index, P
   }
 
   /* Run RNA property functions. */
-  if (RNA_property_update_check(prop)) {
-    RNA_property_update(BPY_context_get(), ptr, prop);
-  }
+  pyrna_property_update(ptr, prop);
 
   return ret;
 }
@@ -2984,6 +2995,8 @@ static int pyrna_prop_collection_ass_subscript(BPy_PropertyRNA *self,
                                                PyObject *key,
                                                PyObject *value)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   PYRNA_PROP_CHECK_INT(self);
 
   /* Validate the assigned value. */
@@ -3513,9 +3526,7 @@ static int pyrna_prop_array_ass_subscript(BPy_PropertyArrayRNA *self,
   }
 
   if (ret != -1) {
-    if (RNA_property_update_check(self->prop)) {
-      RNA_property_update(BPY_context_get(), &self->ptr.value(), self->prop);
-    }
+    pyrna_property_update(&self->ptr.value(), self->prop);
   }
 
   return ret;
@@ -5310,6 +5321,8 @@ PyDoc_STRVAR(
     "   :rtype: Any\n");
 static PyObject *pyrna_prop_collection_idprop_add(BPy_PropertyRNA *self)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   PointerRNA r_ptr;
 
 #ifdef USE_PEDANTIC_WRITE
@@ -5339,6 +5352,8 @@ PyDoc_STRVAR(
     "   :type index: int\n");
 static PyObject *pyrna_prop_collection_idprop_remove(BPy_PropertyRNA *self, PyObject *value)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   const int key = PyLong_AsLong(value);
 
 #ifdef USE_PEDANTIC_WRITE
@@ -5369,6 +5384,8 @@ PyDoc_STRVAR(
     "   This is a function to remove all items from a collection.\n");
 static PyObject *pyrna_prop_collection_idprop_clear(BPy_PropertyRNA *self)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
 #ifdef USE_PEDANTIC_WRITE
   if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return nullptr;
@@ -5393,6 +5410,8 @@ PyDoc_STRVAR(
     "   :type dst_index: int\n");
 static PyObject *pyrna_prop_collection_idprop_move(BPy_PropertyRNA *self, PyObject *args)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   int key = 0, pos = 0;
 
 #ifdef USE_PEDANTIC_WRITE
@@ -6251,6 +6270,8 @@ PyDoc_STRVAR(
     "   :type seq: Sequence[bool | int | float] | buffer\n");
 static PyObject *pyrna_prop_collection_foreach_set(BPy_PropertyRNA *self, PyObject *args)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   PYRNA_PROP_CHECK_OBJ(self);
 
   return foreach_getset(self, args, 1);
@@ -6440,6 +6461,8 @@ PyDoc_STRVAR(
     "   :type seq: Sequence[Any]\n");
 static PyObject *pyrna_prop_array_foreach_set(BPy_PropertyArrayRNA *self, PyObject *args)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   PYRNA_PROP_CHECK_OBJ((BPy_PropertyRNA *)self);
 
   return pyprop_array_foreach_getset(self, args, true);

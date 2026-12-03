@@ -36,6 +36,8 @@
 #include "../generic/python_compat.hh" /* IWYU pragma: keep. */
 #include "../generic/python_utildefines.hh"
 
+#include "DEG_depsgraph_build.hh"
+
 #include "RNA_enum_types.hh"
 #include "RNA_prototypes.hh"
 
@@ -997,6 +999,8 @@ PyDoc_STRVAR(
     "   :type ids: Sequence[:class:`bpy.types.ID`]\n");
 static PyObject *bpy_batch_remove(PyObject *self, PyObject *args, PyObject *kwds)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   Main *bmain = pyrna_bmain_FromPyObject(self);
   if (!bmain) {
     return nullptr;
@@ -1065,6 +1069,8 @@ PyDoc_STRVAR(
     "   :rtype: int\n");
 static PyObject *bpy_orphans_purge(PyObject *self, PyObject *args, PyObject *kwds)
 {
+  /* The change might not tag the relations for update. */
+  DEG_object_add_scope_data_changed();
   Main *bmain = pyrna_bmain_FromPyObject(self);
   if (!bmain) {
     return nullptr;
