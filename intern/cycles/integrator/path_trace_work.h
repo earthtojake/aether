@@ -120,6 +120,9 @@ class PathTraceWork {
    * to update host-side data. */
   bool get_render_tile_pixels(const PassAccessor &pass_accessor,
                               const PassAccessor::Destination &destination);
+  /* Same for multiple passes at once, see #PassAccessor::get_render_tile_pixels. */
+  bool get_render_tile_pixels(const vector<const PassAccessor *> &pass_accessors,
+                              const vector<PassAccessor::Destination> &destinations);
 
   /* Set pass data for baking. */
   bool set_render_tile_pixels(PassAccessor &pass_accessor, const PassAccessor::Source &source);

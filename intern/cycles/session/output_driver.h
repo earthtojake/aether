@@ -7,6 +7,7 @@
 #include "util/math.h"
 #include "util/string.h"
 #include "util/types.h"
+#include "util/vector.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -46,6 +47,24 @@ class OutputDriver {
     virtual bool set_pass_pixels(const string_view pass_name,
                                  const int num_channels,
                                  const float *pixels) const = 0;
+
+    /* Arguments of #get_pass_pixels for one pass. */
+    struct PassPixels {
+      string_view pass_name;
+      int num_channels = 0;
+      float *pixels = nullptr;
+    };
+
+    /* Get the pixels of multiple passes, which can be faster than getting them one at a time.
+     * Returns for each pass whether #get_pass_pixels would have succeeded. */
+    virtual vector<bool> get_passes_pixels(const vector<PassPixels> &passes) const
+    {
+      vector<bool> found(passes.size(), false);
+      for (size_t i = 0; i < passes.size(); i++) {
+        found[i] = get_pass_pixels(passes[i].pass_name, passes[i].num_channels, passes[i].pixels);
+      }
+      return found;
+    }
   };
 
   /* Write tile once it has finished rendering. */

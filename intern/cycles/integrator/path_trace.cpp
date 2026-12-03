@@ -1188,6 +1188,39 @@ bool PathTrace::get_render_tile_pixels(const PassAccessor &pass_accessor,
   return success;
 }
 
+bool PathTrace::get_render_tile_pixels(const vector<const PassAccessor *> &pass_accessors,
+                                       const vector<PassAccessor::Destination> &destinations)
+{
+  if (full_frame_state_.render_buffers) {
+    return PassAccessor::get_render_tile_pixels(
+        full_frame_state_.render_buffers, pass_accessors, destinations);
+  }
+
+  if (big_tile_denoise_work_ && render_state_.has_denoised_result) {
+    /* Denoised passes are accessed from another buffer, get passes one at a time. */
+    bool success = true;
+    for (size_t i = 0; i < pass_accessors.size(); i++) {
+      if (!get_render_tile_pixels(*pass_accessors[i], destinations[i])) {
+        success = false;
+      }
+    }
+    return success;
+  }
+
+  bool success = true;
+
+  parallel_for_each(path_trace_works_, [&](unique_ptr<PathTraceWork> &path_trace_work) {
+    if (!success) {
+      return;
+    }
+    if (!path_trace_work->get_render_tile_pixels(pass_accessors, destinations)) {
+      success = false;
+    }
+  });
+
+  return success;
+}
+
 bool PathTrace::set_render_tile_pixels(PassAccessor &pass_accessor,
                                        const PassAccessor::Source &source)
 {

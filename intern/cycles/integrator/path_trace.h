@@ -151,6 +151,10 @@ class PathTrace {
    * Returns false if any of the accessor's `get_render_tile_pixels()` returned false. */
   bool get_render_tile_pixels(const PassAccessor &pass_accessor,
                               const PassAccessor::Destination &destination);
+  /* Same for multiple passes at once, which is faster than one pass at a time.
+   * Returns false if getting any of the passes failed. */
+  bool get_render_tile_pixels(const vector<const PassAccessor *> &pass_accessors,
+                              const vector<PassAccessor::Destination> &destinations);
 
   /* Set pass data for baking. */
   bool set_render_tile_pixels(PassAccessor &pass_accessor, const PassAccessor::Source &source);
