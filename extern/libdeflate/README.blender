@@ -1,0 +1,9 @@
+Project: libdeflate
+URL: https://github.com/ebiggers/libdeflate
+License: SPDX:MIT
+Upstream version: 1.27 (d168ceb, 2026 Nov 30)
+Copyright: "Copyright 2016 Eric Biggers; Copyright 2024 Google LLC"
+Local modifications:
+
+- Took only the library sources needed for raw DEFLATE and zlib streams
+  (no gzip support, no programs, scripts or build files), plus the license.

@@ -2575,6 +2575,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 | [IGC](https://github.com/intel/intel-graphics-compiler) | 2.30.1 | `Copyright (C) 2019-2026 Intel Corporation` |
 | [Intel(R) Graphics Memory Management Library](https://github.com/intel/gmmlib) | intel-gmmli | `Copyright (c) 2017 Intel Corporation. Copyright (c) 2016 Gabi Melman. Copyright 2008, Google Inc. All rights reserved.` |
 | [JSON](https://github.com/nlohmann/json/) | 3.11.3 | `Copyright (c) 2013-2021 Niels Lohmann` |
+| [libdeflate](https://github.com/ebiggers/libdeflate) | 1.27 (d168c | `Copyright 2016 Eric Biggers; Copyright 2024 Google LLC` |
 | [libffi](https://github.com/libffi/libffi/) | 3.5.2 | `Copyright (c) 1996-2025  Anthony Green, Red Hat, Inc and others.` |
 | [libxml2](https://gitlab.gnome.org/GNOME/libxml2) | 2.14.6 | `Copyright (C) 1998-2012 Daniel Veillard. All Rights Reserved.` |
 | [Meshoptimizer](https://meshoptimizer.org) | 1.1 | `Copyright (c) 2016-2026 Arseny Kapoulkine` |
