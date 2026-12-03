@@ -68,6 +68,37 @@ ccl_device_inline void write_optical_depth(KernelGlobals kg,
 
 #ifdef __KERNEL_GPU__
 
+#  if defined(__KERNEL_CUDA__)
+/* Increment the sort key counter, with one atomic per distinct counter in the warp instead of
+ * one per thread. Threads of a warp mostly increment the same few counters, and atomics from
+ * many threads on the same address serialize.
+ *
+ * Every active thread takes part in every iteration, and the mask passed to the warp functions
+ * is the unmodified result of `__activemask()`, as OptiX requires. */
+ccl_device_forceinline void integrator_sort_key_counter_increment(ccl_global int *counter)
+{
+  uint lane;
+  asm("mov.u32 %0, %%laneid;" : "=r"(lane));
+  const uint mask = __activemask();
+  uint remaining = mask;
+  while (remaining) {
+    const int leader = __ffs(remaining) - 1;
+    const unsigned long long leader_counter = __shfl_sync(
+        mask, (unsigned long long)counter, leader);
+    const uint peers = __ballot_sync(mask, (unsigned long long)counter == leader_counter);
+    if (lane == (uint)leader) {
+      atomic_fetch_and_add_uint32(counter, __popc(peers));
+    }
+    remaining &= ~peers;
+  }
+}
+#  else
+ccl_device_forceinline void integrator_sort_key_counter_increment(ccl_global int *counter)
+{
+  atomic_fetch_and_add_uint32(counter, 1);
+}
+#  endif
+
 ccl_device_forceinline void integrator_path_init(IntegratorState state,
                                                  const DeviceKernel next_kernel)
 {
@@ -112,7 +143,7 @@ ccl_device_forceinline void integrator_path_cache_miss_sorted(IntegratorState st
 
 #  if !defined(__KERNEL_LOCAL_ATOMIC_SORT__)
   const int key_ = INTEGRATOR_STATE_WRITE(state, path, shader_sort_key);
-  atomic_fetch_and_add_uint32(&kernel_integrator_state.sort_key_counter[current_kernel][key_], 1);
+  integrator_sort_key_counter_increment(&kernel_integrator_state.sort_key_counter[current_kernel][key_]);
 #  endif
 }
 
@@ -176,7 +207,7 @@ ccl_device_forceinline void integrator_path_init_sorted(KernelGlobals kg,
   }
 #  endif
 
-  atomic_fetch_and_add_uint32(&kernel_integrator_state.sort_key_counter[next_kernel][key_], 1);
+  integrator_sort_key_counter_increment(&kernel_integrator_state.sort_key_counter[next_kernel][key_]);
 }
 
 ccl_device_forceinline void integrator_path_next_sorted(KernelGlobals kg,
@@ -198,7 +229,7 @@ ccl_device_forceinline void integrator_path_next_sorted(KernelGlobals kg,
   }
 #  endif
 
-  atomic_fetch_and_add_uint32(&kernel_integrator_state.sort_key_counter[next_kernel][key_], 1);
+  integrator_sort_key_counter_increment(&kernel_integrator_state.sort_key_counter[next_kernel][key_]);
 }
 
 #else
