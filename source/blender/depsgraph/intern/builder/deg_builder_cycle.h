@@ -13,6 +13,7 @@ namespace blender::deg {
 struct Depsgraph;
 
 /* Detect and solve dependency cycles. */
-void deg_graph_detect_cycles(Depsgraph *graph);
+/** \return the number of detected cycles. */
+int deg_graph_detect_cycles(Depsgraph *graph);
 
 }  // namespace blender::deg

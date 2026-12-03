@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "BLI_span.hh"
+
 namespace blender {
 
 struct Base;
@@ -22,6 +24,7 @@ struct bPoseChannel;
 namespace deg {
 
 struct Depsgraph;
+struct OperationNode;
 class DepsgraphBuilderCache;
 
 class DepsgraphBuilder {
@@ -58,6 +61,11 @@ class DepsgraphBuilder {
 bool deg_check_id_in_depsgraph(const Depsgraph *graph, ID *id_orig);
 bool deg_check_base_in_depsgraph(const Depsgraph *graph, Base *base);
 void deg_graph_build_finalize(Main *bmain, Depsgraph *graph);
+/**
+ * Finalize the graph after an incremental build, where only the given operations were added, see
+ * #deg_graph_build_incremental().
+ */
+void deg_graph_build_finalize(Main *bmain, Depsgraph *graph, Span<OperationNode *> new_operations);
 
 }  // namespace deg
 }  // namespace blender

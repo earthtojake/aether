@@ -54,9 +54,14 @@ static inline bool is_removable_relation(const Relation *relation)
 
 void deg_graph_remove_unused_noops(Depsgraph *graph)
 {
+  deg_graph_remove_unused_noops(graph, graph->operations);
+}
+
+void deg_graph_remove_unused_noops(Depsgraph *graph, const Span<OperationNode *> operations)
+{
   std::deque<OperationNode *> queue;
 
-  for (OperationNode *node : graph->operations) {
+  for (OperationNode *node : operations) {
     if (is_unused_noop(node)) {
       queue.push_back(node);
     }

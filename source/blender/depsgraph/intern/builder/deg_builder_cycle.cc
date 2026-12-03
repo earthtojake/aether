@@ -202,7 +202,7 @@ void solve_cycles(CyclesSolverState *state)
 
 }  // namespace
 
-void deg_graph_detect_cycles(Depsgraph *graph)
+int deg_graph_detect_cycles(Depsgraph *graph)
 {
   CyclesSolverState state(graph);
   /* First we solve cycles which are reachable from leaf nodes. */
@@ -215,6 +215,7 @@ void deg_graph_detect_cycles(Depsgraph *graph)
   while (schedule_non_checked_node(&state)) {
     solve_cycles(&state);
   }
+  return state.num_cycles;
 }
 
 }  // namespace deg

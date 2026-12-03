@@ -177,10 +177,24 @@ const char *DepsgraphBuilder::get_rna_path_relative_to_scene_camera(const Scene 
 /** \name Builder Finalizer.
  * \{ */
 
+static void deg_graph_build_finalize_ids(Main *bmain, Depsgraph *graph);
+
 void deg_graph_build_finalize(Main *bmain, Depsgraph *graph)
 {
   deg_graph_flush_visibility_flags(graph);
   deg_graph_remove_unused_noops(graph);
+  deg_graph_build_finalize_ids(bmain, graph);
+}
+
+void deg_graph_build_finalize(Main *bmain, Depsgraph *graph, Span<OperationNode *> new_operations)
+{
+  deg_graph_flush_visibility_flags(graph);
+  deg_graph_remove_unused_noops(graph, new_operations);
+  deg_graph_build_finalize_ids(bmain, graph);
+}
+
+static void deg_graph_build_finalize_ids(Main *bmain, Depsgraph *graph)
+{
 
   /* Re-tag IDs for update if it was tagged before the relations
    * update tag. */
