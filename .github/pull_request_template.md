@@ -1,4 +1,2 @@
-This repository is only used as a mirror. Blender development happens on projects.blender.org.
-
-To get started with contributing code, please see:
+This is aether, a fork of Blender. Changes to Blender itself belong upstream:
 https://developer.blender.org/docs/handbook/contributing/
