@@ -35,7 +35,7 @@ Branches
 | Branch | What it is |
 |---|---|
 | `main` | Blender 5.2.4 plus the changes above |
-| `blender-v5.2-release` | Unmodified upstream Blender 5.2 release branch |
+| `blender-v5.2-release` | Upstream Blender 5.2 release branch, without its history or test data (see below) |
 | `perf/kernel`, `perf/cycles-host`, `perf/imgsave` | The individual change sets, merged into `main` |
 | `perf/kernel-agg` | Experimental: per-warp shader sort counters in the OptiX kernels, a further 1.03x to 1.11x in path tracing; not merged |
 | `perf/ops` | Experimental: incremental dependency graph updates for repeated add operators from Python in background mode; not merged |
@@ -47,9 +47,16 @@ Build as you would Blender 5.2: see the
 [Blender build instructions](https://developer.blender.org/docs/handbook/building_blender/).
 The precompiled libraries are those of Blender 5.2.4.
 
-Only the asset files that a build installs are stored here with Git LFS. Test data is not mirrored:
-clone with `GIT_LFS_SKIP_SMUDGE=1`, then run `git lfs pull --include="assets/**,release/**"`.
-For a smaller download, clone with `--depth 1`.
+Binary files are stored with Git LFS: install Git LFS before cloning.
+
+History
+-------
+
+This repository does not carry Blender's development history. Its first commit is the source of
+Blender 5.2.4 as tagged upstream (`v5.2.4`), without the test data in `tests/files`, and later upstream
+releases are brought in as single commits on `blender-v5.2-release`. Without `tests/files` the build
+skips the tests that need it. The full history and the test data are at
+[projects.blender.org/blender/blender](https://projects.blender.org/blender/blender).
 
 License
 -------
