@@ -265,6 +265,8 @@ class BlenderSync {
   set<Geometry *> geometry_motion_attribute_synced;
   /** Remember which geometries come from which objects to be able to sync them after changes. */
   map<void *, set<blender::ID *>> instance_geometries_by_object;
+  /** Shares delayed subdivision results between identical meshes during #sync_objects. */
+  blender::MeshSubdivisionCache *mesh_subdivision_cache = nullptr;
   set<float> motion_times;
   void *world_map;
   bool world_recalc;
