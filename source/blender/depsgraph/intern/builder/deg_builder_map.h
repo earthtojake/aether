@@ -10,12 +10,15 @@
 
 #include "BLI_map.hh"
 #include "BLI_set.hh"
+#include "BLI_vector.hh"
 
 namespace blender {
 
 struct ID;
 
 namespace deg {
+
+struct Depsgraph;
 
 class BuilderMap {
  public:
@@ -69,8 +72,24 @@ class BuilderMap {
 
   Set<const ID *> get_ids() const;
 
+  /**
+   * Consider IDs which already have a node in the given graph (and which were not created by the
+   * ongoing build) as fully built. Used when nodes of new objects are added to an existing graph.
+   */
+  void set_prebuilt_graph(const Depsgraph *graph);
+
+  /* IDs which were considered as built because of the pre-built graph. */
+  const Vector<ID *> &get_prebuilt_ids_used() const
+  {
+    return prebuilt_ids_used_;
+  }
+
  protected:
   int get_ID_tag(ID *id) const;
+  int get_initial_ID_tag(ID *id);
+
+  const Depsgraph *prebuilt_graph_ = nullptr;
+  Vector<ID *> prebuilt_ids_used_;
 
   Map<ID *, int> id_tags_;
 };

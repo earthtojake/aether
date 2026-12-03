@@ -162,12 +162,21 @@ IDNode *DepsgraphNodeBuilder::add_id_node(ID *id)
     id_info->id_cow = nullptr;
   }
   id_node = graph_->add_id_node(id, id_cow);
-  id_node->previously_visible_components_mask = previously_visible_components_mask;
-  id_node->previous_eval_flags = previous_eval_flags;
-  id_node->previous_customdata_masks = previous_customdata_masks;
+  /* The incremental build keeps the state of the existing nodes, see
+   * #deg_graph_build_incremental().
+   */
+  if (!is_incremental_build_) {
+    id_node->previously_visible_components_mask = previously_visible_components_mask;
+    id_node->previous_eval_flags = previous_eval_flags;
+    id_node->previous_customdata_masks = previous_customdata_masks;
+  }
 
   /* NOTE: Zero number of components indicates that ID node was just created. */
   const bool is_newly_created = id_node->components.is_empty();
+
+  if (is_newly_created && is_incremental_build_) {
+    id_node->is_new_in_incremental_build = true;
+  }
 
   if (is_newly_created) {
     if (deg_eval_copy_is_needed(id_type)) {
@@ -220,6 +229,11 @@ ComponentNode *DepsgraphNodeBuilder::add_component_node(ID *id,
                                                         const char *comp_name)
 {
   IDNode *id_node = add_id_node(id);
+  if (is_incremental_build_ && !id_node->is_new_in_incremental_build) {
+    /* The incremental build is only possible when the nodes which existed before are not
+     * changed. */
+    is_incremental_build_failed_ = true;
+  }
   ComponentNode *comp_node = id_node->add_component(comp_type, comp_name);
   comp_node->owner = id_node;
   return comp_node;
@@ -371,6 +385,9 @@ ID *DepsgraphNodeBuilder::ensure_cow_id(ID *id_orig)
 
 void DepsgraphNodeBuilder::begin_build()
 {
+  /* The state is stored again by the view layer build, see #deg_graph_build_incremental(). */
+  graph_->incremental_build_state.is_valid = false;
+
   /* Store existing evaluated versions of datablock, so we can re-use
    * them for new ID nodes. */
   for (IDNode *id_node : graph_->id_nodes) {
@@ -549,6 +566,32 @@ void DepsgraphNodeBuilder::tag_previously_tagged_nodes()
     }
     operation_node->flag |= DEPSOP_FLAG_NEEDS_UPDATE;
   }
+}
+
+void DepsgraphNodeBuilder::begin_build_incremental(Scene *scene, ViewLayer *view_layer)
+{
+  is_incremental_build_ = true;
+  built_map_.set_prebuilt_graph(graph_);
+  scene_ = scene;
+  view_layer_ = view_layer;
+  /* Same as #build_view_layer(): there is only one view layer in the evaluated scene. */
+  view_layer_index_ = 0;
+}
+
+void DepsgraphNodeBuilder::build_view_layer_base_incremental(int base_index, Object *object)
+{
+  /* Matches the loop over bases in #build_view_layer(). */
+  build_object(base_index, object, DEG_ID_LINKED_DIRECTLY, true);
+  if (!graph_->has_animated_visibility) {
+    graph_->has_animated_visibility |= is_object_visibility_animated(object);
+  }
+}
+
+void DepsgraphNodeBuilder::end_build_incremental()
+{
+  /* Existing nodes keep their tags, but evaluated copies might need to be updated to point to the
+   * evaluated copies of the new nodes. */
+  update_invalid_cow_pointers();
 }
 
 void DepsgraphNodeBuilder::end_build()

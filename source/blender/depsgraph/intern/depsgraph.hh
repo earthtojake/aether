@@ -35,6 +35,7 @@
 namespace blender {
 
 struct ID;
+struct Object;
 struct Scene;
 struct ViewLayer;
 
@@ -69,6 +70,9 @@ struct Depsgraph {
    * description. Description might be nullptr to check ANY relation between
    * given nodes. */
   Relation *check_nodes_connected(const Node *from, const Node *to, const char *description);
+  void check_incremental_build_relation(const Node *from,
+                                        const Node *to,
+                                        const Relation *existing_relation);
 
   /* Tag a specific node as needing updates. */
   void add_entry_tag(OperationNode *node);
@@ -109,6 +113,38 @@ struct Depsgraph {
 
   /* Indicates whether indirect effect of nodes on a directly visible ones needs to be updated. */
   bool need_update_nodes_visibility;
+
+  /**
+   * State of the last full build of the graph from its view layer. It allows to add the nodes of
+   * objects which were newly added to the end of the view layer without re-building the whole
+   * graph, see #deg_graph_build_incremental(). The resulting graph is the same as the one a full
+   * build would create.
+   */
+  struct IncrementalBuildState {
+    /* True when the state below describes the current nodes of the graph. */
+    bool is_valid = false;
+    /* Dependency cycles were detected during the last full build. */
+    bool has_cycles = false;
+    /* The incremental build is in progress (nodes and relations of new objects are being added).
+     * Any change to a node which existed prior to it makes it fail. */
+    bool is_building = false;
+    bool is_build_failed = false;
+    /* Objects (and their session UID) of the view layer bases which were pulled into the graph,
+     * in the base index order. */
+    Vector<std::pair<const Object *, uint>> base_objects;
+    /* Number of ID and operation nodes right after the nodes of the view layer bases are built.
+     * Nodes of the objects added later are inserted at these positions, which is where a full
+     * build creates them. */
+    int64_t id_nodes_num_after_bases = 0;
+    int64_t operations_num_after_bases = 0;
+    /* IDs of the nodes which were created after the view layer bases. */
+    Set<const ID *> ids_after_bases;
+    /* Scene and view layer level inputs of the builder which are not covered by the bases. */
+    Vector<const void *> scene_inputs;
+    /* Value of the data changes counter at the time of the last full build, see
+     * #DEG_object_add_scope_data_changed(). */
+    uint64_t data_changes_num = 0;
+  } incremental_build_state;
 
   /* Indicated whether IDs in this graph are to be tagged as if they first appear visible, with
    * an optional tag for their animation (time) update. */

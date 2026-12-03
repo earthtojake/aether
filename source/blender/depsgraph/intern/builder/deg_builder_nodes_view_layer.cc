@@ -87,6 +87,10 @@ void DepsgraphNodeBuilder::build_view_layer(Scene *scene,
    * but object is expected to be an original one. Hence we go into some
    * tricks here iterating over the view layer. */
   int base_index = 0;
+  Depsgraph::IncrementalBuildState &incremental_state = graph_->incremental_build_state;
+  if (linked_state == DEG_ID_LINKED_DIRECTLY) {
+    incremental_state.base_objects.clear();
+  }
   BKE_view_layer_synced_ensure(*bmain_, scene, view_layer);
   for (Base &base : *BKE_view_layer_object_bases_get(view_layer)) {
     /* object itself */
@@ -101,10 +105,17 @@ void DepsgraphNodeBuilder::build_view_layer(Scene *scene,
      * TODO(sergey): Need to go more granular on visibility checks. */
     build_object(base_index, base.object, linked_state, true);
     base_index++;
+    if (linked_state == DEG_ID_LINKED_DIRECTLY) {
+      incremental_state.base_objects.append({base.object, base.object->id.session_uid});
+    }
 
     if (!graph_->has_animated_visibility) {
       graph_->has_animated_visibility |= is_object_visibility_animated(base.object);
     }
+  }
+  if (linked_state == DEG_ID_LINKED_DIRECTLY) {
+    incremental_state.id_nodes_num_after_bases = graph_->id_nodes.size();
+    incremental_state.operations_num_after_bases = graph_->operations.size();
   }
   build_layer_collections(&view_layer->layer_collections);
   build_scene_camera(scene);

@@ -72,6 +72,44 @@ void DEG_graph_relations_update(Depsgraph *graph);
 /** Tag all relations in the database for update. */
 void DEG_relations_tag_update(Main *bmain);
 
+/**
+ * Object add scope.
+ *
+ * Used around a single call of an operator which only adds new objects to the view layer of the
+ * given graph (for example adding a primitive or duplicating objects), and does not modify any of
+ * the existing data-blocks in a way which affects relations.
+ *
+ * When the relations of the graph are updated after the changes are done and while the scope is
+ * still open, the nodes and relations of the new objects are added to the existing graph instead
+ * of re-building the whole graph, if the result is known to be the same as the full build. In all
+ * other cases the graph is fully re-built, as usual.
+ *
+ * Code which can not be trusted to follow the rules of the scope (such as application handlers)
+ * is to be surrounded by #DEG_object_add_scope_external_code_begin() and
+ * #DEG_object_add_scope_external_code_end(): any relations update tag from it disables the
+ * incremental update.
+ *
+ * \return true if the scope has been opened, in which case #DEG_object_add_scope_end() is to be
+ * called.
+ */
+bool DEG_object_add_scope_begin(Depsgraph *graph);
+/** All the changes of the scope are done: any relations update tag after this point disables the
+ * incremental update. */
+void DEG_object_add_scope_changes_done();
+void DEG_object_add_scope_end();
+/**
+ * Data might have been changed outside of an object add scope without the relations being tagged
+ * for update (for example by a property or function call from Python, or an operator which is
+ * not an object add one). Disables the incremental update of relations until the next full build
+ * of the graphs.
+ *
+ * Without the scope the relations are fully re-built on every relations update, which hides a
+ * missing relations update tag, so the incremental update can not rely on these tags.
+ */
+void DEG_object_add_scope_data_changed();
+void DEG_object_add_scope_external_code_begin();
+void DEG_object_add_scope_external_code_end();
+
 /* Add Dependencies  ----------------------------- */
 
 /**

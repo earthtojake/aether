@@ -131,6 +131,19 @@ OperationNode *ComponentNode::add_operation(const DepsEvalOperationCb &op,
 {
   OperationNode *op_node = find_operation(opcode, name, name_tag);
   if (!op_node) {
+    if (operations_map == nullptr) {
+      /* The component has been finalized already. This happens when an incremental build of the
+       * graph adds an operation to an existing component, after which the build is discarded and
+       * the graph is fully re-built. Keep the component consistent until then. */
+      operations_map = new Map<ComponentNode::OperationIDKey, OperationNode *>();
+      for (OperationNode *existing_op_node : operations) {
+        operations_map->add(OperationIDKey(existing_op_node->opcode,
+                                           existing_op_node->name,
+                                           existing_op_node->name_tag),
+                            existing_op_node);
+      }
+      operations.clear();
+    }
     DepsNodeFactory *factory = type_get_factory(NodeType::OPERATION);
     op_node = static_cast<OperationNode *>(factory->create_node(this->owner->id_orig, "", name));
 
@@ -245,6 +258,11 @@ OperationNode *ComponentNode::get_exit_operation()
 
 void ComponentNode::finalize_build(Depsgraph * /*graph*/)
 {
+  if (operations_map == nullptr) {
+    /* Already finalized, which is the case for the existing components when the graph is built
+     * incrementally. */
+    return;
+  }
   operations.reserve(operations_map->size());
   for (OperationNode *op_node : operations_map->values()) {
     operations.append(op_node);

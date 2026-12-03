@@ -98,6 +98,26 @@ class DepsgraphNodeBuilder : public DepsgraphBuilder {
   virtual void end_build();
 
   /**
+   * Incremental build: add nodes of objects which were added to the end of the view layer to an
+   * existing graph, without touching the nodes of IDs which are already in the graph.
+   * See #deg_graph_build_incremental().
+   */
+  void begin_build_incremental(Scene *scene, ViewLayer *view_layer);
+  void build_view_layer_base_incremental(int base_index, Object *object);
+  void end_build_incremental();
+  /* True when the incremental build had to modify a node which existed before it, in which case
+   * the graph is to be fully re-built. */
+  bool is_incremental_build_failed() const
+  {
+    return is_incremental_build_failed_;
+  }
+  /* IDs which already were in the graph and were reached by the incremental build. */
+  const Vector<ID *> &get_incremental_build_prebuilt_ids() const
+  {
+    return built_map_.get_prebuilt_ids_used();
+  }
+
+  /**
    * `id_cow_self` is the user of `id_pointer`,
    * see also `LibraryIDLinkCallbackData` struct definition.
    */
@@ -354,6 +374,10 @@ class DepsgraphNodeBuilder : public DepsgraphBuilder {
   /* Set of IDs which were already build. Makes it easier to keep track of
    * what was already built and what was not. */
   BuilderMap built_map_;
+
+  /* Nodes of new objects are being added to an existing graph. */
+  bool is_incremental_build_ = false;
+  bool is_incremental_build_failed_ = false;
 };
 
 }  // namespace deg

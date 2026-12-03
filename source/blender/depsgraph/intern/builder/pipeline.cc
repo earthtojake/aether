@@ -143,7 +143,7 @@ void AbstractBuilderPipeline::build_step_relations()
 void AbstractBuilderPipeline::build_step_finalize()
 {
   /* Detect and solve cycles. */
-  deg_graph_detect_cycles(deg_graph_);
+  deg_graph_->incremental_build_state.has_cycles = deg_graph_detect_cycles(deg_graph_) != 0;
   /* Simplify the graph by removing redundant relations (to optimize
    * traversal later). */
   /* TODO: it would be useful to have an option to disable this in cases where

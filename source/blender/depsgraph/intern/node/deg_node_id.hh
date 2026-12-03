@@ -128,6 +128,9 @@ struct IDNode : public Node {
   /* Copy-on-Write component has been explicitly tagged for update. */
   bool is_cow_explicitly_tagged;
 
+  /* The node was created by the ongoing incremental build of the graph. */
+  bool is_new_in_incremental_build = false;
+
   /* Accumulate recalc flags from multiple update passes. */
   int id_cow_recalc_backup;
 

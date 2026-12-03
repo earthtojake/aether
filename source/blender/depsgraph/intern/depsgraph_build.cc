@@ -29,6 +29,7 @@
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_debug.hh"
 
+#include "builder/deg_builder_incremental.h"
 #include "builder/deg_builder_relations.h"
 #include "builder/pipeline_all_objects.h"
 #include "builder/pipeline_compositor.h"
@@ -284,6 +285,7 @@ void DEG_graph_build_from_view_layer(Depsgraph *graph)
 {
   deg::ViewLayerBuilderPipeline builder(graph);
   builder.build();
+  deg::deg_graph_incremental_build_state_store(reinterpret_cast<deg::Depsgraph *>(graph));
 }
 
 void DEG_graph_build_for_all_objects(Depsgraph *graph)
@@ -321,6 +323,7 @@ void DEG_graph_tag_relations_update(Depsgraph *graph)
   DEG_DEBUG_PRINTF(graph, TAG, "%s: Tagging relations for update.\n", __func__);
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(graph);
   deg_graph->need_update_relations = true;
+  deg::deg_object_add_scope_on_relations_tag(deg_graph);
 
   /* NOTE: When relations are updated, it's quite possible that we've got new bases in the scene.
    * This means, we need to re-create flat array of bases in view layer. */
@@ -344,7 +347,42 @@ void DEG_graph_relations_update(Depsgraph *graph)
     /* Graph is up to date, nothing to do. */
     return;
   }
+  if (deg::deg_object_add_scope_allows_incremental_build(deg_graph) &&
+      deg::deg_graph_build_incremental(deg_graph))
+  {
+    return;
+  }
   DEG_graph_build_from_view_layer(graph);
+}
+
+bool DEG_object_add_scope_begin(Depsgraph *graph)
+{
+  return deg::deg_object_add_scope_begin(reinterpret_cast<deg::Depsgraph *>(graph));
+}
+
+void DEG_object_add_scope_changes_done()
+{
+  deg::deg_object_add_scope_changes_done();
+}
+
+void DEG_object_add_scope_end()
+{
+  deg::deg_object_add_scope_end();
+}
+
+void DEG_object_add_scope_data_changed()
+{
+  deg::deg_object_add_scope_data_changed();
+}
+
+void DEG_object_add_scope_external_code_begin()
+{
+  deg::deg_object_add_scope_external_code_begin();
+}
+
+void DEG_object_add_scope_external_code_end()
+{
+  deg::deg_object_add_scope_external_code_end();
 }
 
 void DEG_relations_tag_update(Main *bmain)

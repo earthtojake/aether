@@ -18,6 +18,7 @@
 
 #include "BLI_listbase.h"
 
+#include "BKE_collection.hh"
 #include "BKE_layer.hh"
 #include "BKE_main.hh"
 #include "BKE_node.hh"
@@ -75,6 +76,57 @@ void DepsgraphRelationBuilder::build_view_layer_collections(ViewLayer *view_laye
   for (LayerCollection &layer_collection : view_layer->layer_collections) {
     build_layer_collections(&layer_collection, scene_hierarchy_key);
   }
+}
+
+void DepsgraphRelationBuilder::begin_build_incremental(Scene *scene)
+{
+  built_map_.set_prebuilt_graph(graph_);
+  scene_ = scene;
+}
+
+void DepsgraphRelationBuilder::build_view_layer_base_incremental(Object *object)
+{
+  /* Matches the loop over bases in #build_view_layer(). */
+  build_object_from_view_layer_base(object);
+}
+
+void DepsgraphRelationBuilder::build_layer_collections_incremental(ViewLayer *view_layer,
+                                                                   Span<Object *> new_objects)
+{
+  const int hide_flag = (graph_->mode == DAG_EVAL_VIEWPORT) ? COLLECTION_HIDE_VIEWPORT :
+                                                              COLLECTION_HIDE_RENDER;
+  Set<const Collection *> visited_collections;
+  auto build_recursive = [&](auto &&self, ListBaseT<LayerCollection> &layer_collections) -> void {
+    for (LayerCollection &layer_collection : layer_collections) {
+      Collection *collection = layer_collection.collection;
+      if (collection->flag & hide_flag) {
+        continue;
+      }
+      /* Same as #build_collection(): the relations to the objects are created on the first visit
+       * of the collection from the layer collections. */
+      if ((layer_collection.flag & LAYER_COLLECTION_EXCLUDE) == 0 &&
+          visited_collections.add(collection))
+      {
+        for (Object *object : new_objects) {
+          if (!BKE_collection_has_object(collection, object)) {
+            continue;
+          }
+          const ComponentKey collection_hierarchy_key{&collection->id, NodeType::HIERARCHY};
+          const ComponentKey object_hierarchy_key{&object->id, NodeType::HIERARCHY};
+          ComponentNode *collection_hierarchy_node = find_node(collection_hierarchy_key);
+          ComponentNode *object_hierarchy_node = find_node(object_hierarchy_key);
+          if (collection_hierarchy_node == nullptr || object_hierarchy_node == nullptr) {
+            continue;
+          }
+          add_operation_relation(collection_hierarchy_node->get_exit_operation(),
+                                 object_hierarchy_node->get_entry_operation(),
+                                 "Collection -> Object hierarchy");
+        }
+      }
+      self(self, layer_collection.layer_collections);
+    }
+  };
+  build_recursive(build_recursive, view_layer->layer_collections);
 }
 
 void DepsgraphRelationBuilder::build_freestyle_lineset(FreestyleLineSet *fls)

@@ -22,6 +22,7 @@
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_debug.hh"
 
+#include "intern/builder/deg_builder_incremental.h"
 #include "intern/depsgraph_physics.hh"
 #include "intern/depsgraph_registry.hh"
 #include "intern/depsgraph_relation.hh"
@@ -73,6 +74,7 @@ Depsgraph::Depsgraph(Main *bmain, Scene *scene, ViewLayer *view_layer, eEvaluati
 
 Depsgraph::~Depsgraph()
 {
+  deg_object_add_scope_on_graph_free(this);
   clear_id_nodes();
   delete time_source;
   BLI_spin_end(&lock);
@@ -177,6 +179,9 @@ Relation *Depsgraph::add_new_relation(Node *from, Node *to, const char *descript
   if (flags & RELATION_CHECK_BEFORE_ADD) {
     rel = check_nodes_connected(from, to, description);
   }
+  if (incremental_build_state.is_building) {
+    check_incremental_build_relation(from, to, rel);
+  }
   if (rel != nullptr) {
     rel->flag |= flags;
     return rel;
@@ -201,6 +206,32 @@ Relation *Depsgraph::add_new_relation(Node *from, Node *to, const char *descript
   to->inlinks.append(rel);
   rel->flag |= flags;
   return rel;
+}
+
+void Depsgraph::check_incremental_build_relation(const Node *from,
+                                                 const Node *to,
+                                                 const Relation *existing_relation)
+{
+  /* The incremental build only adds relations to the operations of new nodes, so that the
+   * evaluation of all the existing operations stays exactly the same as after a full build. */
+  bool is_supported =
+      to->type == NodeType::OPERATION &&
+      static_cast<const OperationNode *>(to)->owner->owner->is_new_in_incremental_build;
+  if (is_supported && existing_relation == nullptr && from->type == NodeType::OPERATION) {
+    const OperationNode *op_from = static_cast<const OperationNode *>(from);
+    if (!op_from->owner->owner->is_new_in_incremental_build) {
+      /* An existing no-op without outgoing relations had its incoming relations removed by
+       * #deg_graph_remove_unused_noops(), a full build would keep them now. */
+      if (op_from->is_noop() && op_from->outlinks.is_empty() &&
+          (op_from->flag & DEPSOP_FLAG_PINNED) == 0)
+      {
+        is_supported = false;
+      }
+    }
+  }
+  if (!is_supported) {
+    incremental_build_state.is_build_failed = true;
+  }
 }
 
 Relation *Depsgraph::check_nodes_connected(const Node *from,

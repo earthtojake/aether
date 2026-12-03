@@ -287,6 +287,16 @@ class DepsgraphRelationBuilder : public DepsgraphBuilder {
   virtual void build_driver_relations();
   virtual void build_driver_relations(IDNode *id_node);
 
+  /**
+   * Incremental build: add relations of objects which were added to the end of the view layer to
+   * an existing graph. See #deg_graph_build_incremental().
+   */
+  void begin_build_incremental(Scene *scene);
+  void build_view_layer_base_incremental(Object *object);
+  /* Relations from the layer collections to the new objects, which a full build creates in
+   * #build_layer_collections(). */
+  void build_layer_collections_incremental(ViewLayer *view_layer, Span<Object *> new_objects);
+
   template<typename KeyType> OperationNode *find_operation_node(const KeyType &key);
 
   Depsgraph *getGraph();
