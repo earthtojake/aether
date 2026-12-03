@@ -36,7 +36,10 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "ANIM_keyframing.hh"
+
 #include "BKE_context.hh"
+#include "BKE_global.hh"
 #include "BKE_layer.hh"
 #include "BKE_main.hh"
 #include "BKE_report.hh"
@@ -45,6 +48,7 @@
 #include "DNA_scene_types.h"
 
 #include "DEG_depsgraph.hh"
+#include "DEG_depsgraph_build.hh"
 
 #include "CLG_log.h"
 
@@ -110,6 +114,98 @@ static void bpy_op_view_layer_update(bContext *C)
       }
     }
   }
+}
+
+/**
+ * Operators which only add new objects to the view layer, without changing existing data-blocks in
+ * a way which affects dependency graph relations. For these the relations update after the call
+ * can add the new objects to the existing dependency graph instead of re-building it.
+ * See #DEG_object_add_scope_begin().
+ */
+static bool bpy_op_is_object_add_operator(const char *idname)
+{
+  static const char *object_add_operators[] = {
+      "CURVE_OT_primitive_bezier_circle_add",
+      "CURVE_OT_primitive_bezier_curve_add",
+      "CURVE_OT_primitive_nurbs_circle_add",
+      "CURVE_OT_primitive_nurbs_curve_add",
+      "CURVE_OT_primitive_nurbs_path_add",
+      "MESH_OT_primitive_circle_add",
+      "MESH_OT_primitive_cone_add",
+      "MESH_OT_primitive_cube_add",
+      "MESH_OT_primitive_cylinder_add",
+      "MESH_OT_primitive_grid_add",
+      "MESH_OT_primitive_ico_sphere_add",
+      "MESH_OT_primitive_monkey_add",
+      "MESH_OT_primitive_plane_add",
+      "MESH_OT_primitive_uv_sphere_add",
+      "OBJECT_OT_add",
+      "OBJECT_OT_camera_add",
+      "OBJECT_OT_duplicate",
+      "OBJECT_OT_duplicate_move",
+      "OBJECT_OT_duplicate_move_linked",
+      "OBJECT_OT_empty_add",
+      "OBJECT_OT_light_add",
+      "OBJECT_OT_text_add",
+      "SURFACE_OT_primitive_nurbs_surface_circle_add",
+      "SURFACE_OT_primitive_nurbs_surface_curve_add",
+      "SURFACE_OT_primitive_nurbs_surface_cylinder_add",
+      "SURFACE_OT_primitive_nurbs_surface_sphere_add",
+      "SURFACE_OT_primitive_nurbs_surface_surface_add",
+      "SURFACE_OT_primitive_nurbs_surface_torus_add",
+  };
+  for (const char *object_add_idname : object_add_operators) {
+    if (STREQ(idname, object_add_idname)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Operators which only change object selection or object transforms, which never affect the
+ * dependency graph relations. See #DEG_object_add_scope_data_changed().
+ */
+static bool bpy_op_is_relations_independent_operator(bContext *C, const char *idname)
+{
+  if (CTX_data_mode_enum(C) != CTX_MODE_OBJECT) {
+    return false;
+  }
+  if (STREQ(idname, "OBJECT_OT_select_all")) {
+    return true;
+  }
+  if (STR_ELEM(idname, "TRANSFORM_OT_translate", "TRANSFORM_OT_rotate", "TRANSFORM_OT_resize")) {
+    /* Auto-keying adds animation data. */
+    const Scene *scene = CTX_data_scene(C);
+    return scene != nullptr && !blender::animrig::is_autokey_on(scene);
+  }
+  return false;
+}
+
+/**
+ * Open the object add scope of the dependency graph of the active view layer, if the operator
+ * supports it. \return true if the scope is to be ended with #DEG_object_add_scope_end().
+ */
+static bool bpy_op_object_add_scope_begin(bContext *C, const char *idname)
+{
+  /* Only used in background mode, where the operator call is the only source of changes between
+   * the updates of the view layer. */
+  if (!G.background) {
+    return false;
+  }
+  if (!bpy_op_is_object_add_operator(idname) || CTX_data_mode_enum(C) != CTX_MODE_OBJECT) {
+    return false;
+  }
+  Scene *scene = CTX_data_scene(C);
+  ViewLayer *view_layer = CTX_data_view_layer(C);
+  if (scene == nullptr || view_layer == nullptr) {
+    return false;
+  }
+  Depsgraph *depsgraph = BKE_scene_get_depsgraph(scene, view_layer);
+  if (depsgraph == nullptr || DEG_is_evaluating(depsgraph)) {
+    return false;
+  }
+  return DEG_object_add_scope_begin(depsgraph);
 }
 
 static bool bpy_op_parse_args(PyObject *args, const char **r_context_str, bool *r_is_undo)
@@ -418,16 +514,34 @@ static PyObject *bpy_op_fn_call(BPyOpFunction *self, PyObject *args, PyObject *k
    * corner cases when operator need a full scene update though. */
   bpy_op_view_layer_update(C);
 
+  const bool use_object_add_scope = bpy_op_object_add_scope_begin(C, self->idname);
+  if (!use_object_add_scope && !bpy_op_is_relations_independent_operator(C, self->idname)) {
+    /* Done after the view layer update above, so that a full build of the relations after the
+     * call (if the operator tags them for update) covers all the changes of the operator. */
+    DEG_object_add_scope_data_changed();
+  }
+
   std::optional<wmOperatorStatus> result = bpy_op_fn_call_impl(
       self->idname, kwargs, context_str, is_undo);
 
+  if (use_object_add_scope) {
+    DEG_object_add_scope_changes_done();
+  }
+
   if (!result) {
+    if (use_object_add_scope) {
+      DEG_object_add_scope_end();
+    }
     return nullptr;
   }
 
   /* Post-call: if operator finished and window manager unchanged, update view-layer again. */
   if ((*result & OPERATOR_FINISHED) && CTX_wm_manager(C) == wm) {
     bpy_op_view_layer_update(C);
+  }
+
+  if (use_object_add_scope) {
+    DEG_object_add_scope_end();
   }
 
   /* Return `retval` flag as a set. */

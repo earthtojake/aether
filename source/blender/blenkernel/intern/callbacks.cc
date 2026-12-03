@@ -12,6 +12,8 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "DEG_depsgraph_build.hh"
+
 #include "RNA_access.hh"
 #include "RNA_prototypes.hh"
 
@@ -32,9 +34,16 @@ void BKE_callback_exec(Main *bmain, PointerRNA **pointers, const int pointers_nu
 
   /* Use mutable iteration so handlers are able to remove themselves. */
   ListBaseT<bCallbackFuncStore> *lb = &callback_slots[evt];
+  if (BLI_listbase_is_empty(lb)) {
+    return;
+  }
+  /* Handlers can change anything, any relations update from them is to be handled by a full
+   * build of the dependency graph. */
+  DEG_object_add_scope_external_code_begin();
   for (bCallbackFuncStore &funcstore : lb->items_mutable()) {
     funcstore.func(bmain, pointers, pointers_num, funcstore.arg);
   }
+  DEG_object_add_scope_external_code_end();
 }
 
 void BKE_callback_exec_null(Main *bmain, eCbEvent evt)
