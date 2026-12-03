@@ -148,8 +148,25 @@ __device__ void gpu_parallel_sorted_index_array(const uint state_index,
   const int key = (state_index < num_states) ? get_key_op(state_index) :
                                                GPU_PARALLEL_SORTED_INDEX_INACTIVE_KEY;
 
+#if defined(__KERNEL_CUDA__) && !defined(__KERNEL_OPTIX__) && (__CUDA_ARCH__ >= 700)
+  /* Threads of a warp that share a key take their slots with a single atomic: neighboring states
+   * mostly share a key, and one atomic per state on the same few counters serializes. The slots
+   * of a bucket are handed out in lane order instead of in atomic order, which was arbitrary
+   * already, so the set of indices and the per-key counts are unchanged. */
+  const uint peers = __match_any_sync(__activemask(), key);
+  if (key != GPU_PARALLEL_SORTED_INDEX_INACTIVE_KEY) {
+    const uint lane = ccl_gpu_thread_idx_x % ccl_gpu_warp_size;
+    const uint leader = __ffs(peers) - 1;
+    uint base = 0;
+    if (lane == leader) {
+      base = atomic_fetch_and_add_uint32(&key_prefix_sum[key], __popc(peers));
+    }
+    base = __shfl_sync(peers, base, leader);
+    const uint index = base + __popc(peers & ((1u << lane) - 1u));
+#else
   if (key != GPU_PARALLEL_SORTED_INDEX_INACTIVE_KEY) {
     const uint index = atomic_fetch_and_add_uint32(&key_prefix_sum[key], 1);
+#endif
     if (index < num_states_limit) {
       /* Assign state index. */
       indices[index] = state_index;
