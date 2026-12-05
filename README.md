@@ -17,6 +17,7 @@ Measured on Linux with an NVIDIA RTX 4090 (OptiX), warm frames in one long-runni
 | Area | Change | Effect |
 |---|---|---|
 | Cycles GPU kernels | Shader sort prefix sum uses the whole thread block; sorted-index atomics are aggregated per warp | Path tracing 1.02x to 1.30x faster |
+| Cycles OptiX kernels | Shader sort key counter atomics are aggregated per warp | Path tracing a further 1.02x to 1.15x faster with OptiX |
 | Cycles render tiles | Temporary tile files are written uncompressed | 4K frame with default tiles: 33.8 s to 19.6 s |
 | Render passes | Passes are converted in cache-sized row blocks and shared instead of copied | 4K frame with 30 passes: 12.8 s to 9.3 s |
 | Subdivision | Delayed subdivision of identical meshes is computed once | 80 subdivided objects, first frame: 6.5 s to 1.9 s |
@@ -36,8 +37,7 @@ Branches
 |---|---|
 | `main` | Blender 5.2.4 plus the changes above |
 | `blender-v5.2-release` | Upstream Blender 5.2 release branch, without its history or test data (see below) |
-| `perf/kernel`, `perf/cycles-host`, `perf/imgsave` | The individual change sets, merged into `main` |
-| `perf/kernel-agg` | Experimental: per-warp shader sort counters in the OptiX kernels, a further 1.03x to 1.11x in path tracing; not merged |
+| `perf/kernel`, `perf/kernel-agg`, `perf/cycles-host`, `perf/imgsave` | The individual change sets, merged into `main` |
 | `perf/ops` | Experimental: incremental dependency graph updates for repeated add operators from Python in background mode; not merged |
 
 Building
